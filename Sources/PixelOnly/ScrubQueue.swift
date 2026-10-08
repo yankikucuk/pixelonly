@@ -19,8 +19,9 @@ struct QueueItem: Identifiable, Equatable {
 /// UI state: the queued images, the output and watched folders, and the
 /// running job.
 ///
-/// The heavy work (decode, redraw, encode, write) runs off the main actor in
-/// `process(_:into:report:)`; only status updates come back to the main actor.
+/// File-system work (scanning dropped folders, decoding, redrawing, encoding,
+/// writing) runs off the main actor in `@concurrent` helpers; only results and
+/// status updates come back to the main actor.
 @MainActor
 @Observable
 final class ScrubQueue {
@@ -29,6 +30,9 @@ final class ScrubQueue {
 
     private(set) var items: [QueueItem] = []
     private(set) var isRunning = false
+    /// Number of images in the current run, and how many of them are done.
+    private(set) var runTotal = 0
+    private(set) var runCompleted = 0
     /// Short message about the last add or run, shown under the list.
     private(set) var notice: String?
 
@@ -53,8 +57,23 @@ final class ScrubQueue {
     @ObservationIgnored private var watcher: FolderWatcher?
 
     var pendingCount: Int { items.count { $0.status == .pending } }
-    var finishedCount: Int { items.count { $0.status != .pending && $0.status != .processing } }
+    var hasSavedImages: Bool {
+        items.contains { if case .saved = $0.status { true } else { false } }
+    }
     var canStart: Bool { !isRunning && pendingCount > 0 && outputDirectory != nil }
+
+    /// Explains why watching cannot work with the chosen folders, if it can't.
+    ///
+    /// The output folder is excluded from watching so the app's own `IMG_`
+    /// files never come back into the list. If the watched folder is the
+    /// output folder or lies inside it, every new image would be ignored.
+    var watchConflict: String? {
+        guard let watchedFolder, let outputDirectory else { return nil }
+        let watchedPath = watchedFolder.resolvingSymlinksInPath().path
+        let outputPath = outputDirectory.resolvingSymlinksInPath().path
+        guard watchedPath == outputPath || watchedPath.hasPrefix(outputPath + "/") else { return nil }
+        return "The watched folder is the output folder or inside it, so nothing new will be added. Choose a different folder for one of them."
+    }
 
     init() {
         outputDirectory = Self.savedFolder(forKey: Self.outputFolderDefaultsKey)
@@ -63,31 +82,18 @@ final class ScrubQueue {
         restartWatcher()
     }
 
+    // MARK: - Editing the list
+
     /// Adds dropped or picked files and folders, ignoring duplicates.
+    /// Folders are scanned in the background so large ones do not freeze the window.
     func add(_ urls: [URL]) {
-        let collection = ImageCollector.collect(from: urls)
-        let addedCount = append(collection.images)
-
-        var parts = ["Added \(addedCount) image\(addedCount == 1 ? "" : "s")."]
-        if collection.skippedCount > 0 {
-            parts.append("Skipped \(collection.skippedCount) file\(collection.skippedCount == 1 ? "" : "s") that \(collection.skippedCount == 1 ? "is" : "are") not JPEG, PNG or HEIC.")
+        Task {
+            let collection = await Self.collect(urls)
+            let addedCount = append(collection.images)
+            notice = Self.addNotice(added: addedCount,
+                                    duplicates: collection.images.count - addedCount,
+                                    skipped: collection.skippedCount)
         }
-        notice = parts.joined(separator: " ")
-    }
-
-    /// Adds images reported by the folder watcher.
-    private func addFromWatchedFolder(_ urls: [URL]) {
-        let addedCount = append(ImageCollector.collect(from: urls).images)
-        guard addedCount > 0 else { return }
-        notice = "Added \(addedCount) new image\(addedCount == 1 ? "" : "s") from the watched folder."
-    }
-
-    /// Appends images not already in the list; returns how many were new.
-    private func append(_ images: [URL]) -> Int {
-        let alreadyQueued = Set(items.map(\.sourceURL))
-        let newImages = images.filter { !alreadyQueued.contains($0) }
-        items.append(contentsOf: newImages.map { QueueItem(sourceURL: $0) })
-        return newImages.count
     }
 
     func remove(_ ids: Set<QueueItem.ID>) {
@@ -101,11 +107,31 @@ final class ScrubQueue {
         notice = nil
     }
 
+    /// Adds images reported by the folder watcher, which has already checked
+    /// that they are JPEG, PNG or HEIC.
+    private func addFromWatchedFolder(_ images: [URL]) {
+        let addedCount = append(images)
+        guard addedCount > 0 else { return }
+        notice = "Added \(Self.count(addedCount, "new image")) from the watched folder."
+    }
+
+    /// Appends images not already in the list; returns how many were new.
+    private func append(_ images: [URL]) -> Int {
+        let alreadyQueued = Set(items.map(\.sourceURL))
+        let newImages = images.filter { !alreadyQueued.contains($0) }
+        items.append(contentsOf: newImages.map { QueueItem(sourceURL: $0) })
+        return newImages.count
+    }
+
+    // MARK: - Running
+
     /// Cleans every pending image into the output folder, in list order.
     func start() {
         guard canStart, let outputDirectory else { return }
         let work = items.filter { $0.status == .pending }.map { (id: $0.id, url: $0.sourceURL) }
         isRunning = true
+        runTotal = work.count
+        runCompleted = 0
         notice = nil
         Task {
             let summary = await Self.process(work, into: outputDirectory) { id, status in
@@ -114,6 +140,13 @@ final class ScrubQueue {
             isRunning = false
             notice = summary
         }
+    }
+
+    private func update(_ id: QueueItem.ID, to status: QueueItem.Status) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].status = status
+        if case .saved = status { runCompleted += 1 }
+        if case .failed = status { runCompleted += 1 }
     }
 
     // MARK: - Watching
@@ -125,8 +158,8 @@ final class ScrubQueue {
         let newWatcher = FolderWatcher(
             folder: watchedFolder,
             excluding: outputDirectory.map { [$0] } ?? []
-        ) { [weak self] urls in
-            Task { @MainActor in self?.addFromWatchedFolder(urls) }
+        ) { [weak self] images in
+            Task { @MainActor in self?.addFromWatchedFolder(images) }
         }
         newWatcher.start()
         watcher = newWatcher
@@ -138,12 +171,13 @@ final class ScrubQueue {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    private func update(_ id: QueueItem.ID, to status: QueueItem.Status) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].status = status
+    // MARK: - Background work
+
+    @concurrent
+    private nonisolated static func collect(_ urls: [URL]) async -> ImageCollector.Collection {
+        ImageCollector.collect(from: urls)
     }
 
-    /// Runs on the cooperative pool so the window stays responsive.
     @concurrent
     private nonisolated static func process(
         _ work: [(id: UUID, url: URL)],
@@ -161,8 +195,6 @@ final class ScrubQueue {
         for item in work {
             await report(item.id, .processing)
             do {
-                let accessed = item.url.startAccessingSecurityScopedResource()
-                defer { if accessed { item.url.stopAccessingSecurityScopedResource() } }
                 let destination = try Scrubber.cleanAndSave(item.url, namer: &namer)
                 savedCount += 1
                 await report(item.id, .saved(destination))
@@ -172,6 +204,24 @@ final class ScrubQueue {
             }
         }
         let failedPart = failedCount > 0 ? ", \(failedCount) failed" : ""
-        return "Saved \(savedCount) clean image\(savedCount == 1 ? "" : "s")\(failedPart)."
+        return "Saved \(count(savedCount, "clean image"))\(failedPart)."
+    }
+
+    // MARK: - Messages
+
+    private nonisolated static func addNotice(added: Int, duplicates: Int, skipped: Int) -> String {
+        var parts = ["Added \(count(added, "image"))."]
+        if duplicates > 0 {
+            parts.append("\(count(duplicates, "image")) already in the list.")
+        }
+        if skipped > 0 {
+            parts.append("Skipped \(count(skipped, "file")) that \(skipped == 1 ? "is" : "are") not JPEG, PNG or HEIC.")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// "1 image", "3 images".
+    private nonisolated static func count(_ number: Int, _ noun: String) -> String {
+        "\(number) \(noun)\(number == 1 ? "" : "s")"
     }
 }

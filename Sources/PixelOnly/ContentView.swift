@@ -102,6 +102,17 @@ struct ContentView: View {
     }
 
     private var watchedFolderRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            watchedFolderPicker
+            if let conflict = queue.watchConflict {
+                Label(conflict, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var watchedFolderPicker: some View {
         HStack {
             Label("Watch", systemImage: "eye")
                 .foregroundStyle(.secondary)
@@ -126,12 +137,12 @@ struct ContentView: View {
     private var actionRow: some View {
         HStack {
             if queue.isRunning {
-                ProgressView(value: Double(queue.finishedCount), total: Double(max(queue.items.count, 1)))
+                ProgressView(value: Double(queue.runCompleted), total: Double(max(queue.runTotal, 1)))
                     .frame(maxWidth: 220)
             } else {
                 Button("Clear List", action: queue.clear)
                     .disabled(queue.items.isEmpty)
-                if let folder = queue.outputDirectory, queue.finishedCount > 0 {
+                if let folder = queue.outputDirectory, queue.hasSavedImages {
                     Button("Show in Finder") { NSWorkspace.shared.open(folder) }
                 }
             }

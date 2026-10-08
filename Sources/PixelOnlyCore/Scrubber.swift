@@ -5,7 +5,8 @@ import ImageIO
 ///
 /// The pipeline is decode → redraw upright pixels into a new bitmap → encode in
 /// the source's format → strip what the encoder added on its own → write a new
-/// file without extended attributes. The source file is never modified.
+/// file without extended attributes (see `OutputWriter`). The source file is
+/// never modified.
 public enum Scrubber {
     /// A cleaned image held in memory, ready to be written.
     public struct CleanImage: Sendable {
@@ -42,14 +43,15 @@ public enum Scrubber {
 
     /// Cleans `sourceURL` and writes the result under the next sequential name.
     ///
-    /// A number is consumed only when cleaning succeeded, so a failed file does
-    /// not leave a gap in the sequence.
+    /// A number is taken only once the cleaned bytes are safely on disk, so a
+    /// file that fails to decode or write does not leave a gap in the sequence.
     @discardableResult
     public static func cleanAndSave(_ sourceURL: URL, namer: inout SequentialNamer) throws -> URL {
-        let cleaned = try cleanImage(at: sourceURL)
-        let destination = namer.reserveNextURL(for: cleaned.format)
-        try cleaned.data.write(to: destination, options: .withoutOverwriting)
-        FileAttributeCleaner.removeExtendedAttributes(at: destination)
-        return destination
+        // ImageIO hands back autoreleased objects; draining them per image
+        // keeps memory flat across large batches.
+        try autoreleasepool {
+            let cleaned = try cleanImage(at: sourceURL)
+            return try OutputWriter.write(cleaned, namer: &namer)
+        }
     }
 }

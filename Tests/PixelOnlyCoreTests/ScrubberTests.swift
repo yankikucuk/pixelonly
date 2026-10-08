@@ -135,6 +135,26 @@ struct ScrubberTests {
         #expect(second.lastPathComponent == "IMG_0002.jpg")
         #expect(FileAttributeCleaner.attributeNames(at: first).isEmpty)
         #expect(FileManager.default.fileExists(atPath: sourceURL.path), "the source is never touched")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: outputFolder.path)
+        #expect(leftovers.sorted() == ["IMG_0001.jpg", "IMG_0002.jpg"], "no temporary files are left behind")
+    }
+
+    @Test func nameTakenAfterTheScanIsNeverOverwritten() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sourceURL = folder.appendingPathComponent("photo.png")
+        try Fixtures.encode(Fixtures.quadrantImage(), as: .png).write(to: sourceURL)
+        let outputFolder = folder.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        var namer = try SequentialNamer(outputDirectory: outputFolder)
+        // Another program claims the first name after the folder was scanned.
+        let squatter = outputFolder.appendingPathComponent("IMG_0001.png")
+        try Data("someone else's file".utf8).write(to: squatter)
+
+        let saved = try Scrubber.cleanAndSave(sourceURL, namer: &namer)
+
+        #expect(saved.lastPathComponent == "IMG_0002.png")
+        #expect(try Data(contentsOf: squatter) == Data("someone else's file".utf8))
     }
 
     @Test func unsupportedFileIsRejected() throws {

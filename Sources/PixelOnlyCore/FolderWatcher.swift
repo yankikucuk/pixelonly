@@ -28,9 +28,8 @@ public final class FolderWatcher: @unchecked Sendable {
     /// already in the folder; FSEvents can still deliver their creation event
     /// late, so they are filtered by time as well.
     private var startTime = timespec()
-    /// Paths seen in events, mapped to the size found at the last check
-    /// (`nil` until the first check).
-    private var settlingSizes: [String: Int?] = [:]
+    /// Files seen in events that have not been reported yet, by path.
+    private var settlingFiles: [String: SettlingFile] = [:]
     private var isCheckScheduled = false
 
     /// - Parameters:
@@ -80,7 +79,7 @@ public final class FolderWatcher: @unchecked Sendable {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             self.stream = nil
-            settlingSizes.removeAll()
+            settlingFiles.removeAll()
             Unmanaged.passUnretained(self).release()
         }
     }
@@ -104,8 +103,8 @@ public final class FolderWatcher: @unchecked Sendable {
         for (path, flag) in zip(paths, flags) {
             let isFile = flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
             guard isFile, flag & interestingChanges != 0, shouldConsider(path) else { continue }
-            // Restart settling on every change to the file.
-            settlingSizes[path] = .some(nil)
+            // Every change to the file restarts its settling.
+            settlingFiles[path] = SettlingFile()
         }
         scheduleCheckIfNeeded()
     }
@@ -119,7 +118,7 @@ public final class FolderWatcher: @unchecked Sendable {
     }
 
     private func scheduleCheckIfNeeded() {
-        guard !isCheckScheduled, !settlingSizes.isEmpty else { return }
+        guard !isCheckScheduled, !settlingFiles.isEmpty else { return }
         isCheckScheduled = true
         queue.asyncAfter(deadline: .now() + Self.settleInterval) { [weak self] in
             self?.checkSettlingFiles()
@@ -132,26 +131,32 @@ public final class FolderWatcher: @unchecked Sendable {
         isCheckScheduled = false
         guard stream != nil else { return }
         var settled: [URL] = []
-        for (path, previousSize) in settlingSizes {
+        for (path, file) in settlingFiles {
             guard let status = Self.fileStatus(atPath: path), Self.isAfter(status.st_ctimespec, startTime) else {
-                settlingSizes[path] = nil // Deleted, moved away, or there before watching began.
+                settlingFiles[path] = nil // Deleted, moved away, or there before watching began.
                 continue
             }
             let currentSize = Int(status.st_size)
-            if currentSize > 0, previousSize == currentSize {
-                settlingSizes[path] = nil
-                let url = URL(fileURLWithPath: path)
-                if (try? ImageFormat.detect(at: url)) != nil {
-                    settled.append(url)
-                }
-            } else {
-                settlingSizes[path] = .some(currentSize)
+            guard currentSize > 0, file.lastSeenSize == currentSize else {
+                settlingFiles[path] = SettlingFile(lastSeenSize: currentSize)
+                continue
+            }
+            settlingFiles[path] = nil
+            let url = URL(fileURLWithPath: path)
+            if (try? ImageFormat.detect(at: url)) != nil {
+                settled.append(url)
             }
         }
         if !settled.isEmpty {
             onNewImages(settled.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending })
         }
         scheduleCheckIfNeeded()
+    }
+
+    /// A file waiting for its size to stop changing.
+    private struct SettlingFile {
+        /// Size at the previous check; `nil` before the first check.
+        var lastSeenSize: Int?
     }
 
     // MARK: - Paths

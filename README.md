@@ -28,11 +28,15 @@ press **Clean & Save**; the Dock icon shows how many images are waiting.
 A file is picked up once its size has stopped changing for a second, so
 images still being copied or downloaded are not taken half-written. Hidden
 files and the output folder are ignored, so the app's own `IMG_` files never
-come back into the list. The watched folder is remembered between launches;
+come back into the list; for the same reason the watched folder must not be
+the output folder or inside it (the window warns if it is). The watched
+folder is remembered between launches;
 **Stop Watching** turns it off.
 
 Numbering continues after the highest `IMG_<number>` already in the output
-folder, so nothing is ever overwritten. Files are processed in Finder name
+folder, and nothing is ever overwritten. Each file is written under a hidden
+temporary name first and renamed in one atomic step, so an interrupted run
+never leaves a half-written `IMG_` file. Files are processed in Finder name
 order. Files that are not JPEG, PNG or HEIC (judged by their bytes, not their
 extension) are skipped and counted.
 
@@ -66,7 +70,10 @@ Kept, because it is the picture:
 Things to know:
 
 - JPEG and HEIC are re-encoded at quality 0.95. The difference is not visible,
-  but the files are not bit-identical to the original pixels. PNG is lossless.
+  but the files are not bit-identical to the original pixels.
+- PNG is lossless for opaque pixels. Semi-transparent pixels can shift by a
+  rounding step, because Core Graphics draws with premultiplied alpha; fully
+  transparent pixels lose their (invisible) colour values.
 - HDR gain maps are removed, so HDR photos become standard dynamic range.
 - File creation and modification dates are the time of cleaning.
 
@@ -81,6 +88,7 @@ Sources/PixelOnlyCore/        All image handling, no UI
   JPEGSanitizer.swift         Allowlist filter for JPEG segments
   PNGSanitizer.swift          Allowlist filter for PNG chunks
   SequentialNamer.swift       IMG_0001, IMG_0002, … naming
+  OutputWriter.swift          Atomic, never-overwriting file writes
   ImageCollector.swift        Expand dropped folders, filter, sort
   FolderWatcher.swift         Report new images in a watched folder
   ImageFormat.swift           Detect JPEG / PNG / HEIC from bytes
