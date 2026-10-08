@@ -21,8 +21,10 @@ context menu.
 
 Press **Choose…** next to *Watch* to pick a folder. From then on, every new
 JPEG, PNG or HEIC image that appears in it (or in its subfolders) is added to
-the list on its own: saved, copied, downloaded or moved in. Images already in
-the folder when watching starts are left alone. Nothing is cleaned until you
+the list on its own: saved, copied, downloaded or moved in, including whole
+folders of images moved in. Images already in the folder when watching starts
+are left alone, and renaming a folder that was already there adds nothing.
+Renaming or editing a single image does count as new and adds it again. Nothing is cleaned until you
 press **Clean & Save**; the Dock icon shows how many images are waiting.
 
 A file is picked up once its size has stopped changing for a second, so

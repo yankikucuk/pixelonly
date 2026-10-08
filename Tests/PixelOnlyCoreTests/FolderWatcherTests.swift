@@ -94,6 +94,49 @@ struct FolderWatcherTests {
         #expect(reports.all == ["2019.heic"])
     }
 
+    @Test func reportsImagesInsideAFolderMovedIn() async throws {
+        let folder = try temporaryFolder()
+        let elsewhere = try temporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: elsewhere)
+        }
+        let album = elsewhere.appendingPathComponent("album", isDirectory: true)
+        try FileManager.default.createDirectory(at: album.appendingPathComponent("day 2"), withIntermediateDirectories: true)
+        let jpeg = Fixtures.encode(Fixtures.quadrantImage(), as: .jpeg)
+        try jpeg.write(to: album.appendingPathComponent("one.jpg"))
+        try jpeg.write(to: album.appendingPathComponent("day 2/two.jpg"))
+        let reports = Reports()
+        let watcher = FolderWatcher(folder: folder) { reports.record($0) }
+        watcher.start()
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // Moving a folder produces one event for the folder, none for its files.
+        try FileManager.default.moveItem(at: album, to: folder.appendingPathComponent("album"))
+
+        try await waitUntil { reports.all.count >= 2 }
+        #expect(reports.all.sorted() == ["one.jpg", "two.jpg"])
+    }
+
+    @Test func renamingAFolderThatWasAlreadyThereReportsNothing() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appendingPathComponent("2019", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try Fixtures.encode(Fixtures.quadrantImage(), as: .jpeg).write(to: old.appendingPathComponent("old.jpg"))
+        let reports = Reports()
+        let watcher = FolderWatcher(folder: folder) { reports.record($0) }
+        watcher.start()
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+
+        try FileManager.default.moveItem(at: old, to: folder.appendingPathComponent("2019 summer"))
+
+        try await Task.sleep(for: .seconds(3))
+        #expect(reports.all.isEmpty)
+    }
+
     @Test func stopsReportingAfterStop() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

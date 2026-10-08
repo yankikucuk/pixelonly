@@ -95,4 +95,15 @@ struct ImageCollectorTests {
         #expect(collection.images.map(\.lastPathComponent) == ["loose.png", "photo 2.jpg", "photo 10.jpg"])
         #expect(collection.skippedCount == 1)
     }
+
+    @Test func listsAFileOnceWhenItIsAlsoInsideADroppedFolder() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appendingPathComponent("photo.png")
+        try Fixtures.encode(Fixtures.quadrantImage(), as: .png).write(to: image)
+
+        let collection = ImageCollector.collect(from: [folder, image, image])
+
+        #expect(collection.images.map(\.lastPathComponent) == ["photo.png"])
+    }
 }

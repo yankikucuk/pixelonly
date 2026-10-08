@@ -11,7 +11,8 @@ public enum ImageCollector {
     }
 
     /// Expands folders recursively (hidden files and packages are ignored),
-    /// keeps files whose bytes are JPEG, PNG or HEIC, and sorts them the way
+    /// drops repeated files, keeps files whose bytes are JPEG, PNG or HEIC,
+    /// and sorts them the way
     /// Finder does so `IMG_0001` goes to the first file by name.
     public static func collect(from urls: [URL]) -> Collection {
         var collection = Collection()
@@ -23,9 +24,12 @@ public enum ImageCollector {
                 candidates.append(url)
             }
         }
-        for candidate in candidates {
+        // A file can arrive twice, for example when it is dropped together
+        // with the folder that contains it.
+        var seenPaths = Set<String>()
+        for candidate in candidates.map(\.standardizedFileURL) where seenPaths.insert(candidate.path).inserted {
             if (try? ImageFormat.detect(at: candidate)) != nil {
-                collection.images.append(candidate.standardizedFileURL)
+                collection.images.append(candidate)
             } else {
                 collection.skippedCount += 1
             }

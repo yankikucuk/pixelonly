@@ -9,6 +9,14 @@ import Foundation
 /// are JPEG, PNG or HEIC are reported; hidden files and anything inside the
 /// excluded folders (typically the output folder) are ignored.
 ///
+/// "New" means the file's inode changed after watching began, which covers
+/// saving, copying, downloading and moving a file in. A whole folder moved in
+/// is the exception: FSEvents reports only the folder, and its files keep
+/// their old change times, so the images inside a folder that was not there
+/// when watching began are reported on the folder's behalf. Folders that were
+/// there from the start are remembered by identity, so merely renaming one
+/// reports nothing. Renaming or editing a single image does count as new.
+///
 /// The watcher keeps itself alive while running; call `stop()` to end it.
 public final class FolderWatcher: @unchecked Sendable {
     // @unchecked: every mutable property below is only touched on `queue`,
@@ -30,6 +38,9 @@ public final class FolderWatcher: @unchecked Sendable {
     private var startTime = timespec()
     /// Files seen in events that have not been reported yet, by path.
     private var settlingFiles: [String: SettlingFile] = [:]
+    /// Folders inside the watched folder that are already accounted for:
+    /// those present when watching began and those handled since.
+    private var knownFolders = Set<FileIdentity>()
     private var isCheckScheduled = false
 
     /// - Parameters:
@@ -66,6 +77,8 @@ public final class FolderWatcher: @unchecked Sendable {
                 return
             }
             FSEventStreamSetDispatchQueue(newStream, queue)
+            // Queued before the stream starts, so it runs before any event.
+            queue.async { self.rememberExistingFolders() }
             FSEventStreamStart(newStream)
             stream = newStream
         }
@@ -80,6 +93,7 @@ public final class FolderWatcher: @unchecked Sendable {
             FSEventStreamRelease(stream)
             self.stream = nil
             settlingFiles.removeAll()
+            knownFolders.removeAll()
             Unmanaged.passUnretained(self).release()
         }
     }
@@ -100,13 +114,66 @@ public final class FolderWatcher: @unchecked Sendable {
             kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed
                 | kFSEventStreamEventFlagItemModified
         )
+        let lostEvents = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
+                | kFSEventStreamEventFlagKernelDropped
+        )
         for (path, flag) in zip(paths, flags) {
-            let isFile = flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
-            guard isFile, flag & interestingChanges != 0, shouldConsider(path) else { continue }
-            // Every change to the file restarts its settling.
-            settlingFiles[path] = SettlingFile()
+            guard shouldConsider(path) else { continue }
+            if flag & lostEvents != 0 {
+                // FSEvents could not keep up and lists only the folder to
+                // rescan. The change-time check still filters old files.
+                enqueueFiles(inside: path, vouchedNewByFolder: false)
+            } else if flag & interestingChanges == 0 {
+                continue
+            } else if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0 {
+                // Every change to the file restarts its settling.
+                settlingFiles[path] = SettlingFile()
+            } else if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0 {
+                handleFolderEvent(at: path)
+            }
         }
         scheduleCheckIfNeeded()
+    }
+
+    /// A folder was created, renamed or moved in. Only a folder that appeared
+    /// after watching began has its images reported; see the type comment.
+    private func handleFolderEvent(at path: String) {
+        guard let status = Self.status(atPath: path), Self.isDirectory(status),
+              Self.isAfter(status.st_ctimespec, startTime),
+              !knownFolders.contains(FileIdentity(status)) else { return }
+        enqueueFiles(inside: path, vouchedNewByFolder: true)
+    }
+
+    /// Queues every visible file below `folderPath` for settling and records
+    /// the folders found there as known.
+    private func enqueueFiles(inside folderPath: String, vouchedNewByFolder: Bool) {
+        let folderURL = URL(fileURLWithPath: folderPath, isDirectory: true)
+        if let status = Self.status(atPath: folderPath), Self.isDirectory(status) {
+            knownFolders.insert(FileIdentity(status))
+        }
+        for url in Self.visibleItems(inside: folderURL) {
+            let path = url.path
+            guard shouldConsider(path), let status = Self.status(atPath: path) else { continue }
+            if Self.isDirectory(status) {
+                knownFolders.insert(FileIdentity(status))
+            } else if Self.isRegularFile(status) {
+                settlingFiles[path] = SettlingFile(vouchedNewByFolder: vouchedNewByFolder)
+            }
+        }
+    }
+
+    /// Records every folder already inside the watched folder. Runs on
+    /// `queue` once, right after watching begins.
+    private func rememberExistingFolders() {
+        if let status = Self.status(atPath: watchedPath) {
+            knownFolders.insert(FileIdentity(status))
+        }
+        for url in Self.visibleItems(inside: URL(fileURLWithPath: watchedPath, isDirectory: true)) {
+            if let status = Self.status(atPath: url.path), Self.isDirectory(status) {
+                knownFolders.insert(FileIdentity(status))
+            }
+        }
     }
 
     private func shouldConsider(_ path: String) -> Bool {
@@ -132,13 +199,15 @@ public final class FolderWatcher: @unchecked Sendable {
         guard stream != nil else { return }
         var settled: [URL] = []
         for (path, file) in settlingFiles {
-            guard let status = Self.fileStatus(atPath: path), Self.isAfter(status.st_ctimespec, startTime) else {
+            guard let status = Self.status(atPath: path), Self.isRegularFile(status),
+                  file.vouchedNewByFolder || Self.isAfter(status.st_ctimespec, startTime) else {
                 settlingFiles[path] = nil // Deleted, moved away, or there before watching began.
                 continue
             }
             let currentSize = Int(status.st_size)
             guard currentSize > 0, file.lastSeenSize == currentSize else {
-                settlingFiles[path] = SettlingFile(lastSeenSize: currentSize)
+                settlingFiles[path] = SettlingFile(lastSeenSize: currentSize,
+                                                   vouchedNewByFolder: file.vouchedNewByFolder)
                 continue
             }
             settlingFiles[path] = nil
@@ -157,18 +226,48 @@ public final class FolderWatcher: @unchecked Sendable {
     private struct SettlingFile {
         /// Size at the previous check; `nil` before the first check.
         var lastSeenSize: Int?
+        /// The file arrived inside a folder that was moved in, so its own
+        /// (old) change time must not be used to judge whether it is new.
+        var vouchedNewByFolder = false
+    }
+
+    /// Identifies a file or folder independently of its name.
+    private struct FileIdentity: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ status: stat) {
+            device = status.st_dev
+            inode = status.st_ino
+        }
     }
 
     // MARK: - Paths
 
-    /// `stat` of a regular file, or `nil` for anything else. The inode change
-    /// time (`st_ctimespec`) is used rather than the modification date because
+    /// `lstat` of a path, or `nil` if it does not exist. The inode change time
+    /// (`st_ctimespec`) is used rather than the modification date because
     /// Finder keeps the original modification date when copying, but every
     /// newly written or moved-in file gets a fresh change time.
-    private static func fileStatus(atPath path: String) -> stat? {
+    private static func status(atPath path: String) -> stat? {
         var status = stat()
-        guard lstat(path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
-        return status
+        return lstat(path, &status) == 0 ? status : nil
+    }
+
+    private static func isRegularFile(_ status: stat) -> Bool {
+        status.st_mode & S_IFMT == S_IFREG
+    }
+
+    private static func isDirectory(_ status: stat) -> Bool {
+        status.st_mode & S_IFMT == S_IFDIR
+    }
+
+    /// Everything below `folder`, skipping hidden items and package contents.
+    private static func visibleItems(inside folder: URL) -> [URL] {
+        let enumerator = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        )
+        return enumerator?.compactMap { $0 as? URL } ?? []
     }
 
     private static func isAfter(_ time: timespec, _ reference: timespec) -> Bool {
