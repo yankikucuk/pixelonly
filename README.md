@@ -1,0 +1,91 @@
+# PixelOnly
+
+A small native macOS app that makes clean copies of JPEG, PNG and HEIC images:
+every byte of metadata is removed, only the picture itself is kept, and the
+copies are saved as `IMG_0001`, `IMG_0002`, … in a folder you choose.
+
+Originals are never modified.
+
+## Using it
+
+1. Drop images or whole folders onto the window, or press **Choose Files…**
+   (single or multiple selection; folders are searched recursively).
+2. Press **Choose…** next to *Save to* and pick the output folder. The folder
+   is remembered for next time.
+3. Press **Clean & Save**.
+
+Numbering continues after the highest `IMG_<number>` already in the output
+folder, so nothing is ever overwritten. Files are processed in Finder name
+order. Files that are not JPEG, PNG or HEIC (judged by their bytes, not their
+extension) are skipped and counted.
+
+## What is removed and what is kept
+
+The app does not edit metadata out of the original file. It decodes the
+picture, redraws its pixels into a brand-new bitmap and encodes that bitmap
+into a new file of the same format. See
+[docs/decisions/0001-redraw-pixels.md](docs/decisions/0001-redraw-pixels.md).
+
+Removed, because it never reaches the new bitmap:
+
+- EXIF (camera make and model, serial numbers, lens, capture time, software,
+  exposure settings, user comments), GPS, XMP, IPTC, Photoshop blocks, maker
+  notes, JFIF headers, embedded thumbnails and previews
+- HEIC auxiliary images (depth maps, HDR gain maps, portrait mattes), Live
+  Photo and burst identifiers, multi-picture (MPF) secondary images
+- PNG text, timestamp, DPI, `eXIf`, `iDOT` and C2PA chunks; JPEG comments
+- anything hidden after the end-of-image marker
+- custom or device ICC profiles (replaced by a standard one, see below)
+- extended file attributes (quarantine, provenance, Finder tags, "where from")
+
+Kept, because it is the picture:
+
+- pixels, upright: the EXIF orientation flag is applied to the pixels, so a
+  portrait photo still shows as portrait without the flag
+- a standard colour profile: Display P3 for wide-gamut sources, sRGB
+  otherwise, gray for grayscale. Without a profile, colours would shift.
+- transparency (PNG and HEIC) and 16-bit depth (PNG)
+
+Things to know:
+
+- JPEG and HEIC are re-encoded at quality 0.95. The difference is not visible,
+  but the files are not bit-identical to the original pixels. PNG is lossless.
+- HDR gain maps are removed, so HDR photos become standard dynamic range.
+- File creation and modification dates are the time of cleaning.
+
+## Project layout
+
+```
+Package.swift                 Swift package: core library, app, tests
+Sources/PixelOnlyCore/        All image handling, no UI
+  Scrubber.swift              Entry point: clean one image, save it
+  PixelRenderer.swift         Decode, apply orientation, redraw pixels
+  ImageEncoder.swift          Encode the new bitmap with ImageIO
+  JPEGSanitizer.swift         Allowlist filter for JPEG segments
+  PNGSanitizer.swift          Allowlist filter for PNG chunks
+  SequentialNamer.swift       IMG_0001, IMG_0002, … naming
+  ImageCollector.swift        Expand dropped folders, filter, sort
+  ImageFormat.swift           Detect JPEG / PNG / HEIC from bytes
+  FileAttributeCleaner.swift  Remove extended attributes
+Sources/PixelOnly/            SwiftUI app (window, queue, panels)
+Tests/PixelOnlyCoreTests/     Swift Testing suite with metadata-heavy fixtures
+Resources/Info.plist          App bundle metadata
+scripts/build-app.sh          Builds build/PixelOnly.app
+docs/decisions/               Architecture decision records
+```
+
+## Building, running, testing
+
+Requirements: macOS 27, Xcode 27 command line tools (Swift 6.4).
+
+```sh
+swift test                     # run the test suite
+scripts/build-app.sh           # build build/PixelOnly.app
+scripts/build-app.sh --install # build and copy to ~/Applications
+open build/PixelOnly.app
+```
+
+The app is signed ad hoc, which is enough to run it on the Mac that built it.
+
+To check a result independently, `exiftool -a -G1 IMG_0001.jpg` should list
+only file structure, image size and the colour profile.
