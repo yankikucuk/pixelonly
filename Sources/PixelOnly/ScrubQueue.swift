@@ -16,7 +16,8 @@ struct QueueItem: Identifiable, Equatable {
     var status: Status = .pending
 }
 
-/// UI state: the queued images, the chosen output folder and the running job.
+/// UI state: the queued images, the output and watched folders, and the
+/// running job.
 ///
 /// The heavy work (decode, redraw, encode, write) runs off the main actor in
 /// `process(_:into:report:)`; only status updates come back to the main actor.
@@ -24,6 +25,7 @@ struct QueueItem: Identifiable, Equatable {
 @Observable
 final class ScrubQueue {
     private static let outputFolderDefaultsKey = "outputFolderPath"
+    private static let watchedFolderDefaultsKey = "watchedFolderPath"
 
     private(set) var items: [QueueItem] = []
     private(set) var isRunning = false
@@ -32,32 +34,60 @@ final class ScrubQueue {
 
     /// Remembered between launches.
     var outputDirectory: URL? {
-        didSet { UserDefaults.standard.set(outputDirectory?.path, forKey: Self.outputFolderDefaultsKey) }
+        didSet {
+            UserDefaults.standard.set(outputDirectory?.path, forKey: Self.outputFolderDefaultsKey)
+            // The output folder is excluded from watching, so restart with the new one.
+            restartWatcher()
+        }
     }
+
+    /// Folder whose new images are added to the list automatically.
+    /// Remembered between launches; `nil` means watching is off.
+    var watchedFolder: URL? {
+        didSet {
+            UserDefaults.standard.set(watchedFolder?.path, forKey: Self.watchedFolderDefaultsKey)
+            restartWatcher()
+        }
+    }
+
+    @ObservationIgnored private var watcher: FolderWatcher?
 
     var pendingCount: Int { items.count { $0.status == .pending } }
     var finishedCount: Int { items.count { $0.status != .pending && $0.status != .processing } }
     var canStart: Bool { !isRunning && pendingCount > 0 && outputDirectory != nil }
 
     init() {
-        if let path = UserDefaults.standard.string(forKey: Self.outputFolderDefaultsKey),
-           FileManager.default.fileExists(atPath: path) {
-            outputDirectory = URL(fileURLWithPath: path, isDirectory: true)
-        }
+        outputDirectory = Self.savedFolder(forKey: Self.outputFolderDefaultsKey)
+        watchedFolder = Self.savedFolder(forKey: Self.watchedFolderDefaultsKey)
+        // Assignments in init do not run `didSet`, so start watching here.
+        restartWatcher()
     }
 
     /// Adds dropped or picked files and folders, ignoring duplicates.
     func add(_ urls: [URL]) {
         let collection = ImageCollector.collect(from: urls)
-        let alreadyQueued = Set(items.map(\.sourceURL))
-        let newImages = collection.images.filter { !alreadyQueued.contains($0) }
-        items.append(contentsOf: newImages.map { QueueItem(sourceURL: $0) })
+        let addedCount = append(collection.images)
 
-        var parts = ["Added \(newImages.count) image\(newImages.count == 1 ? "" : "s")."]
+        var parts = ["Added \(addedCount) image\(addedCount == 1 ? "" : "s")."]
         if collection.skippedCount > 0 {
             parts.append("Skipped \(collection.skippedCount) file\(collection.skippedCount == 1 ? "" : "s") that \(collection.skippedCount == 1 ? "is" : "are") not JPEG, PNG or HEIC.")
         }
         notice = parts.joined(separator: " ")
+    }
+
+    /// Adds images reported by the folder watcher.
+    private func addFromWatchedFolder(_ urls: [URL]) {
+        let addedCount = append(ImageCollector.collect(from: urls).images)
+        guard addedCount > 0 else { return }
+        notice = "Added \(addedCount) new image\(addedCount == 1 ? "" : "s") from the watched folder."
+    }
+
+    /// Appends images not already in the list; returns how many were new.
+    private func append(_ images: [URL]) -> Int {
+        let alreadyQueued = Set(items.map(\.sourceURL))
+        let newImages = images.filter { !alreadyQueued.contains($0) }
+        items.append(contentsOf: newImages.map { QueueItem(sourceURL: $0) })
+        return newImages.count
     }
 
     func remove(_ ids: Set<QueueItem.ID>) {
@@ -84,6 +114,28 @@ final class ScrubQueue {
             isRunning = false
             notice = summary
         }
+    }
+
+    // MARK: - Watching
+
+    private func restartWatcher() {
+        watcher?.stop()
+        watcher = nil
+        guard let watchedFolder else { return }
+        let newWatcher = FolderWatcher(
+            folder: watchedFolder,
+            excluding: outputDirectory.map { [$0] } ?? []
+        ) { [weak self] urls in
+            Task { @MainActor in self?.addFromWatchedFolder(urls) }
+        }
+        newWatcher.start()
+        watcher = newWatcher
+    }
+
+    private static func savedFolder(forKey key: String) -> URL? {
+        guard let path = UserDefaults.standard.string(forKey: key),
+              FileManager.default.fileExists(atPath: path) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
     }
 
     private func update(_ id: QueueItem.ID, to status: QueueItem.Status) {

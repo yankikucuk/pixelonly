@@ -14,6 +14,23 @@ Originals are never modified.
    is remembered for next time.
 3. Press **Clean & Save**.
 
+Remove an image from the list with its × button, the Delete key or the
+context menu.
+
+### Watching a folder
+
+Press **Choose…** next to *Watch* to pick a folder. From then on, every new
+JPEG, PNG or HEIC image that appears in it (or in its subfolders) is added to
+the list on its own: saved, copied, downloaded or moved in. Images already in
+the folder when watching starts are left alone. Nothing is cleaned until you
+press **Clean & Save**; the Dock icon shows how many images are waiting.
+
+A file is picked up once its size has stopped changing for a second, so
+images still being copied or downloaded are not taken half-written. Hidden
+files and the output folder are ignored, so the app's own `IMG_` files never
+come back into the list. The watched folder is remembered between launches;
+**Stop Watching** turns it off.
+
 Numbering continues after the highest `IMG_<number>` already in the output
 folder, so nothing is ever overwritten. Files are processed in Finder name
 order. Files that are not JPEG, PNG or HEIC (judged by their bytes, not their
@@ -65,6 +82,7 @@ Sources/PixelOnlyCore/        All image handling, no UI
   PNGSanitizer.swift          Allowlist filter for PNG chunks
   SequentialNamer.swift       IMG_0001, IMG_0002, … naming
   ImageCollector.swift        Expand dropped folders, filter, sort
+  FolderWatcher.swift         Report new images in a watched folder
   ImageFormat.swift           Detect JPEG / PNG / HEIC from bytes
   FileAttributeCleaner.swift  Remove extended attributes
 Sources/PixelOnly/            SwiftUI app (window, queue, panels)

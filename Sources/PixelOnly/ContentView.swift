@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The single window: drop zone, queue, output folder and the start button.
+/// The single window: drop zone, queue, output and watched folders, and the
+/// start button.
 struct ContentView: View {
     @Bindable var queue: ScrubQueue
     @State private var selection = Set<QueueItem.ID>()
@@ -22,9 +23,15 @@ struct ContentView: View {
             }
             Divider()
             outputFolderRow
+            watchedFolderRow
             actionRow
         }
         .padding(20)
+        // The Dock icon shows how many images are waiting, which matters most
+        // when the watched folder adds them while the window is in the background.
+        .onChange(of: queue.pendingCount, initial: true) { _, count in
+            NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        }
     }
 
     // MARK: - Sections
@@ -63,7 +70,9 @@ struct ContentView: View {
 
     private var queueList: some View {
         List(queue.items, selection: $selection) { item in
-            QueueRow(item: item)
+            QueueRow(item: item, canRemove: !queue.isRunning) {
+                queue.remove([item.id])
+            }
         }
         .listStyle(.bordered(alternatesRowBackgrounds: true))
         .onDeleteCommand { queue.remove(selection) }
@@ -89,6 +98,28 @@ struct ContentView: View {
             Spacer()
             Button("Choose…", action: chooseOutputFolder)
                 .disabled(queue.isRunning)
+        }
+    }
+
+    private var watchedFolderRow: some View {
+        HStack {
+            Label("Watch", systemImage: "eye")
+                .foregroundStyle(.secondary)
+                .help("New images that appear in this folder are added to the list automatically.")
+            if let folder = queue.watchedFolder {
+                Text(folder.path(percentEncoded: false))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(folder.path(percentEncoded: false))
+            } else {
+                Text("Off")
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            if queue.watchedFolder != nil {
+                Button("Stop Watching") { queue.watchedFolder = nil }
+            }
+            Button("Choose…", action: chooseWatchedFolder)
         }
     }
 
@@ -131,6 +162,17 @@ struct ContentView: View {
         }
     }
 
+    private func chooseWatchedFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Watch Folder"
+        panel.message = "New JPG, PNG or HEIC images that appear in this folder are added to the list."
+        if panel.runModal() == .OK, let folder = panel.url {
+            queue.watchedFolder = folder
+        }
+    }
+
     private func chooseOutputFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -144,9 +186,11 @@ struct ContentView: View {
     }
 }
 
-/// A queue row: source file name and what happened to it.
+/// A queue row: source file name, what happened to it, and a remove button.
 private struct QueueRow: View {
     let item: QueueItem
+    let canRemove: Bool
+    let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -158,6 +202,13 @@ private struct QueueRow: View {
                 .help(item.sourceURL.path(percentEncoded: false))
             Spacer()
             statusText
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.borderless)
+            .help("Remove from list")
+            .disabled(!canRemove)
         }
     }
 
