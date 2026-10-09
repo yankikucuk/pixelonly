@@ -24,8 +24,16 @@ JPEG, PNG or HEIC image that appears in it (or in its subfolders) is added to
 the list on its own: saved, copied, downloaded or moved in, including whole
 folders of images moved in. Images already in the folder when watching starts
 are left alone, and renaming a folder that was already there adds nothing.
-Renaming or editing a single image does count as new and adds it again. Nothing is cleaned until you
-press **Clean & Save**; the Dock icon shows how many images are waiting.
+Renaming or editing a single image does count as new and adds it again.
+Nothing is cleaned until you press **Clean & Save**; the Dock icon shows how
+many images are waiting.
+
+When an image the watcher added is deleted, moved out of the watched folder
+or moved to the Trash (alone or with its folder) before it is cleaned, its
+row is removed from the list again. Images you added yourself stay, and so do
+rows already saved, since their clean copy still exists. If an image vanishes
+while a run is waiting to reach it, its row is removed instead of being shown
+as an error. A renamed image therefore swaps its old row for a new one.
 
 A file is picked up once its size has stopped changing for a second, so
 images still being copied or downloaded are not taken half-written. Hidden

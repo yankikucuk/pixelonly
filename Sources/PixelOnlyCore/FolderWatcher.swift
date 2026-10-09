@@ -1,7 +1,8 @@
 import CoreServices
 import Foundation
 
-/// Watches a folder (and its subfolders) and reports images that appear in it.
+/// Watches a folder (and its subfolders) and reports images that appear in it
+/// and files or folders that disappear from it.
 ///
 /// Uses FSEvents file-level events. A file is reported only once its size has
 /// stopped changing between two checks, so an image that is still being
@@ -17,6 +18,10 @@ import Foundation
 /// there from the start are remembered by identity, so merely renaming one
 /// reports nothing. Renaming or editing a single image does count as new.
 ///
+/// Disappearances (deleted, moved away, moved to the Trash) are reported
+/// right away, without settling, as paths that may no longer exist. A folder
+/// path stands for everything that was below it.
+///
 /// The watcher keeps itself alive while running; call `stop()` to end it.
 public final class FolderWatcher: @unchecked Sendable {
     // @unchecked: every mutable property below is only touched on `queue`,
@@ -25,10 +30,21 @@ public final class FolderWatcher: @unchecked Sendable {
     /// How long a file's size must stay unchanged before it is reported.
     public static let settleInterval: TimeInterval = 1.0
 
+    /// What the watcher reports.
+    public enum Change: Sendable, Equatable {
+        /// New images that have finished arriving.
+        case imagesAppeared([URL])
+        /// Files or folders that may no longer exist. Receivers should check
+        /// whether what they track at or below these paths is still there:
+        /// FSEvents can merge a deletion with a re-creation, and after lost
+        /// events only the enclosing folder is known.
+        case itemsMayHaveDisappeared([URL])
+    }
+
     public let folder: URL
     private let watchedPath: String
     private let excludedPaths: [String]
-    private let onNewImages: @Sendable ([URL]) -> Void
+    private let onChange: @Sendable (Change) -> Void
     private let queue = DispatchQueue(label: "PixelOnly.FolderWatcher")
 
     private var stream: FSEventStreamRef?
@@ -46,12 +62,20 @@ public final class FolderWatcher: @unchecked Sendable {
     /// - Parameters:
     ///   - folder: The folder to watch, recursively.
     ///   - excluding: Folders whose contents must never be reported.
-    ///   - onNewImages: Called on a background queue with newly settled images.
-    public init(folder: URL, excluding: [URL] = [], onNewImages: @escaping @Sendable ([URL]) -> Void) {
+    ///   - onChange: Called on a background queue for every change.
+    public init(folder: URL, excluding: [URL] = [], onChange: @escaping @Sendable (Change) -> Void) {
         self.folder = folder
         watchedPath = Self.canonicalPath(of: folder)
         excludedPaths = excluding.map(Self.canonicalPath(of:))
-        self.onNewImages = onNewImages
+        self.onChange = onChange
+    }
+
+    /// Whether `url` is `ancestor` itself or lies somewhere below it. Use it
+    /// with the paths of `Change.itemsMayHaveDisappeared`.
+    public static func url(_ url: URL, isAtOrBelow ancestor: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        let ancestorPath = ancestor.standardizedFileURL.path
+        return path == ancestorPath || path.hasPrefix(ancestorPath.hasSuffix("/") ? ancestorPath : ancestorPath + "/")
     }
 
     /// Starts watching. Only changes made from now on are reported; images
@@ -118,12 +142,21 @@ public final class FolderWatcher: @unchecked Sendable {
             kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
                 | kFSEventStreamEventFlagKernelDropped
         )
+        let removals = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
+        )
+        var disappeared: [URL] = []
         for (path, flag) in zip(paths, flags) {
             guard shouldConsider(path) else { continue }
             if flag & lostEvents != 0 {
                 // FSEvents could not keep up and lists only the folder to
                 // rescan. The change-time check still filters old files.
                 enqueueFiles(inside: path, vouchedNewByFolder: false)
+                disappeared.append(URL(fileURLWithPath: path))
+            } else if flag & removals != 0, Self.status(atPath: path) == nil {
+                // Deleted, or the old name of something renamed or moved away
+                // (moving to the Trash is a rename too).
+                disappeared.append(URL(fileURLWithPath: path))
             } else if flag & interestingChanges == 0 {
                 continue
             } else if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0 {
@@ -132,6 +165,9 @@ public final class FolderWatcher: @unchecked Sendable {
             } else if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0 {
                 handleFolderEvent(at: path)
             }
+        }
+        if !disappeared.isEmpty {
+            onChange(.itemsMayHaveDisappeared(disappeared))
         }
         scheduleCheckIfNeeded()
     }
@@ -217,7 +253,7 @@ public final class FolderWatcher: @unchecked Sendable {
             }
         }
         if !settled.isEmpty {
-            onNewImages(settled.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending })
+            onChange(.imagesAppeared(settled.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }))
         }
         scheduleCheckIfNeeded()
     }

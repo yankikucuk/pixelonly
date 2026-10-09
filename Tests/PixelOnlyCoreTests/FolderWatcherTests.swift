@@ -9,9 +9,26 @@ import Testing
 struct FolderWatcherTests {
     /// Collects every report from a watcher.
     final class Reports: Sendable {
-        private let names = Mutex<[String]>([])
-        var all: [String] { names.withLock { $0 } }
-        func record(_ urls: [URL]) { names.withLock { $0.append(contentsOf: urls.map(\.lastPathComponent)) } }
+        private let appeared = Mutex<[String]>([])
+        private let disappeared = Mutex<[URL]>([])
+        /// File names of reported new images.
+        var all: [String] { appeared.withLock { $0 } }
+        /// Paths reported as possibly gone.
+        var gone: [URL] { disappeared.withLock { $0 } }
+
+        func record(_ change: FolderWatcher.Change) {
+            switch change {
+            case .imagesAppeared(let urls):
+                appeared.withLock { $0.append(contentsOf: urls.map(\.lastPathComponent)) }
+            case .itemsMayHaveDisappeared(let urls):
+                disappeared.withLock { $0.append(contentsOf: urls) }
+            }
+        }
+
+        /// Whether `url` is covered by a reported disappearance.
+        func reportsGone(_ url: URL) -> Bool {
+            gone.contains { FolderWatcher.url(url, isAtOrBelow: $0) }
+        }
     }
 
     @Test func reportsNewImagesButNotExistingOnesOrOtherFiles() async throws {
@@ -137,6 +154,62 @@ struct FolderWatcherTests {
         #expect(reports.all.isEmpty)
     }
 
+    @Test(arguments: ["deleted", "moved away", "folder moved away"])
+    func reportsImagesThatDisappear(how: String) async throws {
+        let folder = try temporaryFolder()
+        let elsewhere = try temporaryFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: elsewhere)
+        }
+        let album = folder.appendingPathComponent("album", isDirectory: true)
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        let reports = Reports()
+        let watcher = FolderWatcher(folder: folder) { reports.record($0) }
+        watcher.start()
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+        let image = album.appendingPathComponent("photo.jpg")
+        try Fixtures.encode(Fixtures.quadrantImage(), as: .jpeg).write(to: image)
+        try await waitUntil { reports.all == ["photo.jpg"] }
+
+        switch how {
+        case "deleted":
+            try FileManager.default.removeItem(at: image)
+        case "moved away": // Finder's Move to Trash is the same kind of move.
+            try FileManager.default.moveItem(at: image, to: elsewhere.appendingPathComponent("photo.jpg"))
+        default:
+            try FileManager.default.moveItem(at: album, to: elsewhere.appendingPathComponent("album"))
+        }
+
+        let canonicalImage = URL(fileURLWithPath: FolderWatcher.canonicalPath(of: folder))
+            .appendingPathComponent("album/photo.jpg")
+        try await waitUntil { reports.reportsGone(canonicalImage) }
+    }
+
+    @Test func doesNotReportImagesThatStayAsGone() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reports = Reports()
+        let watcher = FolderWatcher(folder: folder) { reports.record($0) }
+        watcher.start()
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+        let kept = folder.appendingPathComponent("kept.png")
+        let other = folder.appendingPathComponent("other.png")
+        let png = Fixtures.encode(Fixtures.quadrantImage(), as: .png)
+        try png.write(to: kept)
+        try png.write(to: other)
+        try await waitUntil { reports.all.count == 2 }
+
+        try FileManager.default.removeItem(at: other)
+
+        try await waitUntil { !reports.gone.isEmpty }
+        try await Task.sleep(for: .seconds(1))
+        let canonicalKept = URL(fileURLWithPath: FolderWatcher.canonicalPath(of: kept))
+        #expect(!reports.reportsGone(canonicalKept))
+    }
+
     @Test func stopsReportingAfterStop() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -149,6 +222,14 @@ struct FolderWatcherTests {
         try Fixtures.encode(Fixtures.quadrantImage(), as: .png).write(to: folder.appendingPathComponent("late.png"))
         try await Task.sleep(for: .seconds(3))
         #expect(reports.all.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("/a/b/photo.jpg", "/a/b/photo.jpg", true), ("/a/b/photo.jpg", "/a/b", true), ("/a/b/photo.jpg", "/a", true),
+        ("/a/bc/photo.jpg", "/a/b", false), ("/a/b", "/a/b/photo.jpg", false),
+    ] as [(String, String, Bool)])
+    func matchesPathsAtOrBelowAnAncestor(path: String, ancestor: String, expected: Bool) {
+        #expect(FolderWatcher.url(URL(fileURLWithPath: path), isAtOrBelow: URL(fileURLWithPath: ancestor)) == expected)
     }
 
     private func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async throws {
