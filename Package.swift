@@ -9,10 +9,13 @@ let package = Package(
         .library(name: "PixelOnlyCore", targets: ["PixelOnlyCore"]),
     ],
     targets: [
-        // Everything that touches image bytes. No UI, fully unit tested.
+        // Everything that touches image bytes and the file system. No UI.
         .target(name: "PixelOnlyCore"),
-        // The SwiftUI desktop app. Packaged into PixelOnly.app by scripts/build-app.sh.
-        .executableTarget(name: "PixelOnly", dependencies: ["PixelOnlyCore"]),
+        // The queue model and SwiftUI views. A library so the model is testable.
+        .target(name: "PixelOnlyUI", dependencies: ["PixelOnlyCore"]),
+        // The app entry point only. Packaged into PixelOnly.app by scripts/build-app.sh.
+        .executableTarget(name: "PixelOnly", dependencies: ["PixelOnlyUI"]),
         .testTarget(name: "PixelOnlyCoreTests", dependencies: ["PixelOnlyCore"]),
+        .testTarget(name: "PixelOnlyUITests", dependencies: ["PixelOnlyUI", "PixelOnlyCore"]),
     ]
 )

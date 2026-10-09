@@ -17,7 +17,9 @@ enum Fixtures {
         let halfHeight = CGFloat(height) / 2
         // Core Graphics puts y = 0 at the bottom, so "top" rows have high y.
         fill(context, CGRect(x: 0, y: halfHeight, width: halfWidth, height: halfHeight), red: 1, green: 0, blue: 0)
-        fill(context, CGRect(x: halfWidth, y: halfHeight, width: halfWidth, height: halfHeight), red: 0, green: 1, blue: 0)
+        fill(
+            context, CGRect(x: halfWidth, y: halfHeight, width: halfWidth, height: halfHeight), red: 0, green: 1,
+            blue: 0)
         fill(context, CGRect(x: 0, y: 0, width: halfWidth, height: halfHeight), red: 0, green: 0, blue: 1)
         fill(context, CGRect(x: halfWidth, y: 0, width: halfWidth, height: halfHeight), red: 1, green: 1, blue: 1)
         return context.makeImage()!
@@ -30,8 +32,9 @@ enum Fixtures {
         for row in 0..<height {
             for column in 0..<width {
                 let color = uniqueColor(column: column, row: row)
-                fill(context, CGRect(x: column, y: height - 1 - row, width: 1, height: 1),
-                     red: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255)
+                fill(
+                    context, CGRect(x: column, y: height - 1 - row, width: 1, height: 1),
+                    red: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255)
             }
         }
         return context.makeImage()!

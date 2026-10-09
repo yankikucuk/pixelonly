@@ -56,6 +56,8 @@ The app does not edit metadata out of the original file. It decodes the
 picture, redraws its pixels into a brand-new bitmap and encodes that bitmap
 into a new file of the same format. See
 [docs/decisions/0001-redraw-pixels.md](docs/decisions/0001-redraw-pixels.md).
+How the watched folder decides what is new and what is gone is described in
+[docs/decisions/0002-folder-watching.md](docs/decisions/0002-folder-watching.md).
 
 Removed, because it never reaches the new bitmap:
 
@@ -90,24 +92,34 @@ Things to know:
 ## Project layout
 
 ```
-Package.swift                 Swift package: core library, app, tests
-Sources/PixelOnlyCore/        All image handling, no UI
+Package.swift                 Swift package: three targets, two test targets
+Sources/PixelOnlyCore/        Image handling and file system, no UI
   Scrubber.swift              Entry point: clean one image, save it
   PixelRenderer.swift         Decode, apply orientation, redraw pixels
   ImageEncoder.swift          Encode the new bitmap with ImageIO
   JPEGSanitizer.swift         Allowlist filter for JPEG segments
   PNGSanitizer.swift          Allowlist filter for PNG chunks
+  ImageFormat.swift           Detect JPEG / PNG / HEIC from bytes
   SequentialNamer.swift       IMG_0001, IMG_0002, … naming
   OutputWriter.swift          Atomic, never-overwriting file writes
-  ImageCollector.swift        Expand dropped folders, filter, sort
-  FolderWatcher.swift         Report new images in a watched folder
-  ImageFormat.swift           Detect JPEG / PNG / HEIC from bytes
   FileAttributeCleaner.swift  Remove extended attributes
-Sources/PixelOnly/            SwiftUI app (window, queue, panels)
-Tests/PixelOnlyCoreTests/     Swift Testing suite with metadata-heavy fixtures
+  ImageCollector.swift        Expand dropped folders, filter, de-duplicate, sort
+  FolderWatcher.swift         Report images appearing in / disappearing from a folder
+  CanonicalPath.swift         One spelling per path for all comparisons
+Sources/PixelOnlyUI/          Model and SwiftUI views (a library, so it is testable)
+  ScrubQueue.swift            The app state: list, folders, runs, watcher reports
+  QueueItem.swift             A list row and the run tally
+  FolderPreferences.swift     Remembered folders (UserDefaults, injectable)
+  QueueMessages.swift         Status line wording
+  Views/                      ContentView, DropZone, QueueList, FolderRow,
+                              ActionBar, FolderPanels
+Sources/PixelOnly/            The @main entry point only
+Tests/PixelOnlyCoreTests/     Image cleaning, sanitizers, naming, watcher
+Tests/PixelOnlyUITests/       Queue model behaviour, end to end with the watcher
 Resources/Info.plist          App bundle metadata
 Resources/AppIcon.icon/       App icon, layered (open in Icon Composer)
-scripts/build-app.sh          Builds build/PixelOnly.app
+scripts/build-app.sh          Builds build/PixelOnly.app (--install copies it)
+scripts/check.sh              Lint, strict build and all tests
 docs/decisions/               Architecture decision records
 ```
 
@@ -116,7 +128,8 @@ docs/decisions/               Architecture decision records
 Requirements: macOS 27, Xcode 27 command line tools (Swift 6.4).
 
 ```sh
-swift test                     # run the test suite
+scripts/check.sh               # lint, build with warnings as errors, all tests
+swift test                     # tests only
 scripts/build-app.sh           # build build/PixelOnly.app
 scripts/build-app.sh --install # build and copy to ~/Applications
 open build/PixelOnly.app

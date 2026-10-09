@@ -6,7 +6,9 @@ public enum ImageCollector {
     /// The outcome of collecting: supported images in a stable order, and how
     /// many other files were left out.
     public struct Collection: Sendable {
+        /// Supported images, canonical, without repeats, in Finder name order.
         public var images: [URL] = []
+        /// Files left out because they are not JPEG, PNG or HEIC.
         public var skippedCount = 0
     }
 
@@ -27,7 +29,7 @@ public enum ImageCollector {
         // A file can arrive twice, for example when it is dropped together
         // with the folder that contains it.
         var seenPaths = Set<String>()
-        for candidate in candidates.map(\.standardizedFileURL) where seenPaths.insert(candidate.path).inserted {
+        for candidate in candidates.map(\.canonicalFileURL) where seenPaths.insert(candidate.path).inserted {
             if (try? ImageFormat.detect(at: candidate)) != nil {
                 collection.images.append(candidate)
             } else {
@@ -44,11 +46,13 @@ public enum ImageCollector {
 
     private static func regularFiles(inside folder: URL) -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder,
-            includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else {
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: folder,
+                includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            )
+        else {
             return []
         }
         return enumerator.compactMap { $0 as? URL }.filter { url in

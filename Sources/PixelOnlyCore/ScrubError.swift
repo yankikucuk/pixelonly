@@ -13,6 +13,7 @@ public enum ScrubError: LocalizedError, Equatable, Sendable {
     /// The encoded output did not have the expected container structure.
     case malformedContainer(String)
 
+    /// A one-line explanation shown next to the failed image.
     public var errorDescription: String? {
         switch self {
         case .unsupportedFormat: "Not a JPEG, PNG or HEIC image."

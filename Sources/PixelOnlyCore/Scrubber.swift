@@ -10,34 +10,39 @@ import ImageIO
 public enum Scrubber {
     /// A cleaned image held in memory, ready to be written.
     public struct CleanImage: Sendable {
+        /// The format of both the source and the cleaned bytes.
         public let format: ImageFormat
+        /// The complete cleaned file.
         public let data: Data
     }
 
     /// Reads `sourceURL` and returns the cleaned image bytes.
     public static func cleanImage(at sourceURL: URL) throws -> CleanImage {
-        guard let format = try ImageFormat.detect(at: sourceURL) else {
-            throw ScrubError.unsupportedFormat
-        }
-        let sourceData = try Data(contentsOf: sourceURL)
-        return try cleanImage(data: sourceData, format: format)
+        // Mapped rather than copied, so large files do not double in memory.
+        try cleanImage(data: Data(contentsOf: sourceURL, options: .mappedIfSafe))
     }
 
-    /// Cleans image bytes whose format is already known.
-    public static func cleanImage(data sourceData: Data, format: ImageFormat) throws -> CleanImage {
-        // Format hints are not passed: the bytes were already sniffed.
-        guard let source = CGImageSourceCreateWithData(sourceData as CFData, nil) else {
+    /// Cleans image bytes. The format is detected from the bytes themselves
+    /// and the output is written in that same format.
+    public static func cleanImage(data sourceData: Data) throws -> CleanImage {
+        guard let format = ImageFormat.detect(header: sourceData.prefix(ImageFormat.headerLength)) else {
+            throw ScrubError.unsupportedFormat
+        }
+        // The hint keeps ImageIO from guessing a different decoder.
+        let sourceOptions = [kCGImageSourceTypeIdentifierHint: format.utType.identifier] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(sourceData as CFData, sourceOptions) else {
             throw ScrubError.unreadableImage
         }
         let pixels = try PixelRenderer.renderUprightImage(from: source, outputFormat: format)
         let encoded = try ImageEncoder.encode(pixels, as: format)
-        let sanitized = switch format {
-        case .jpeg: try JPEGSanitizer.sanitize(encoded)
-        case .png: try PNGSanitizer.sanitize(encoded)
-        // ImageIO writes HEIC with structural boxes and the colour profile
-        // only; the test suite pins that behaviour down.
-        case .heic: encoded
-        }
+        let sanitized =
+            switch format {
+            case .jpeg: try JPEGSanitizer.sanitize(encoded)
+            case .png: try PNGSanitizer.sanitize(encoded)
+            // ImageIO writes HEIC with structural boxes and the colour profile
+            // only; the test suite pins that behaviour down.
+            case .heic: encoded
+            }
         return CleanImage(format: format, data: sanitized)
     }
 

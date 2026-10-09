@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UniformTypeIdentifiers
+
 @testable import PixelOnlyCore
 
 struct SequentialNamerTests {
@@ -43,10 +44,11 @@ struct SequentialNamerTests {
         #expect(namer.reserveNextURL(for: .png).lastPathComponent == "IMG_0002.png")
     }
 
-    @Test(arguments: [
-        ("IMG_0007.jpg", 7), ("IMG_0100", 100), ("IMG_.jpg", nil), ("img_0001.jpg", nil),
-        ("IMG_00a1.jpg", nil), ("IMG_٣.jpg", nil), ("DSC_0001.jpg", nil),
-    ] as [(String, Int?)])
+    @Test(
+        arguments: [
+            ("IMG_0007.jpg", 7), ("IMG_0100", 100), ("IMG_.jpg", nil), ("img_0001.jpg", nil),
+            ("IMG_00a1.jpg", nil), ("IMG_٣.jpg", nil), ("DSC_0001.jpg", nil),
+        ] as [(String, Int?)])
     func parsesSequenceNumbers(fileName: String, expected: Int?) {
         #expect(SequentialNamer.sequenceNumber(inFileName: fileName) == expected)
     }

@@ -14,9 +14,11 @@ enum ImageEncoder {
 
     static func encode(_ image: CGImage, as format: ImageFormat) throws -> Data {
         let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, format.utType.identifier as CFString, 1, nil
-        ) else {
+        guard
+            let destination = CGImageDestinationCreateWithData(
+                output, format.utType.identifier as CFString, 1, nil
+            )
+        else {
             throw ScrubError.encodingFailed
         }
         var options: [CFString: Any] = [:]

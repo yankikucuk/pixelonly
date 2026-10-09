@@ -7,9 +7,12 @@ import Foundation
 /// folder never overwrites earlier results. Numbers are padded to four digits
 /// and simply grow past `IMG_9999`.
 public struct SequentialNamer: Sendable {
+    /// The fixed start of every output name.
     public static let prefix = "IMG_"
+    /// Numbers are zero-padded to at least this many digits.
     public static let minimumDigits = 4
 
+    /// The folder names are handed out for.
     public let outputDirectory: URL
     private var nextNumber: Int
 
@@ -40,7 +43,8 @@ public struct SequentialNamer: Sendable {
         while true {
             let number = String(nextNumber)
             let padding = String(repeating: "0", count: max(0, Self.minimumDigits - number.count))
-            let candidate = outputDirectory
+            let candidate =
+                outputDirectory
                 .appendingPathComponent(Self.prefix + padding + number)
                 .appendingPathExtension(format.fileExtension)
             nextNumber += 1

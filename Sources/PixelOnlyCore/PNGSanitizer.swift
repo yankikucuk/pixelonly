@@ -12,9 +12,9 @@ enum PNGSanitizer {
 
     /// Chunks that describe pixels or how their colours are to be shown.
     static let keptChunkTypes: Set<String> = [
-        "IHDR", "PLTE", "IDAT", "IEND", // image header, palette, pixel data, end
-        "tRNS", // transparency for palette and key-colour images
-        "iCCP", "sRGB", "gAMA", "cHRM", "cICP", "sBIT", // colour interpretation
+        "IHDR", "PLTE", "IDAT", "IEND",  // image header, palette, pixel data, end
+        "tRNS",  // transparency for palette and key-colour images
+        "iCCP", "sRGB", "gAMA", "cHRM", "cICP", "sBIT",  // colour interpretation
     ]
 
     static func sanitize(_ data: Data) throws -> Data {
@@ -44,7 +44,8 @@ enum PNGSanitizer {
         let base = data.startIndex
         var position = signature.count
         while position + 12 <= bytes.count {
-            let length = Int(bytes[position]) << 24 | Int(bytes[position + 1]) << 16
+            let length =
+                Int(bytes[position]) << 24 | Int(bytes[position + 1]) << 16
                 | Int(bytes[position + 2]) << 8 | Int(bytes[position + 3])
             let type = String(decoding: bytes[(position + 4)..<(position + 8)], as: UTF8.self)
             let chunkEnd = position + 12 + length

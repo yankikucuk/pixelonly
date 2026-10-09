@@ -33,7 +33,11 @@ enum OutputWriter {
     private static func renameWithoutReplacing(_ source: URL, to destination: URL) throws -> Bool {
         let result = source.withUnsafeFileSystemRepresentation { sourcePath in
             destination.withUnsafeFileSystemRepresentation { destinationPath in
-                renamex_np(sourcePath!, destinationPath!, UInt32(RENAME_EXCL))
+                guard let sourcePath, let destinationPath else {
+                    errno = EINVAL
+                    return Int32(-1)
+                }
+                return renamex_np(sourcePath, destinationPath, UInt32(RENAME_EXCL))
             }
         }
         if result == 0 {

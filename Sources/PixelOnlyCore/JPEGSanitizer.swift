@@ -109,7 +109,7 @@ enum JPEGSanitizer {
             position += 1
 
             if marker == 0xD9 {
-                return // End of image; trailing bytes are deliberately ignored.
+                return  // End of image; trailing bytes are deliberately ignored.
             }
             if isStandalone(marker) {
                 continue

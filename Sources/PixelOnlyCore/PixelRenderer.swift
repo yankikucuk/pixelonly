@@ -29,15 +29,17 @@ enum PixelRenderer {
         let outputWidth = swapsAxes ? decoded.height : decoded.width
         let outputHeight = swapsAxes ? decoded.width : decoded.height
 
-        guard let context = CGContext(
-            data: nil,
-            width: outputWidth,
-            height: outputHeight,
-            bitsPerComponent: layout.bitsPerComponent,
-            bytesPerRow: 0,
-            space: layout.colorSpace,
-            bitmapInfo: layout.bitmapInfo
-        ) else {
+        guard
+            let context = CGContext(
+                data: nil,
+                width: outputWidth,
+                height: outputHeight,
+                bitsPerComponent: layout.bitsPerComponent,
+                bytesPerRow: 0,
+                space: layout.colorSpace,
+                bitmapInfo: layout.bitmapInfo
+            )
+        else {
             throw ScrubError.renderingFailed
         }
         context.interpolationQuality = .none
@@ -103,21 +105,21 @@ extension CGImagePropertyOrientation {
     /// affine matrix, where `x' = a·x + c·y + tx` and `y' = b·x + d·y + ty`.
     func drawingTransform(width w: CGFloat, height h: CGFloat) -> CGAffineTransform {
         switch self {
-        case .up: // 1: stored upright
+        case .up:  // 1: stored upright
             .identity
-        case .upMirrored: // 2: mirrored left to right
+        case .upMirrored:  // 2: mirrored left to right
             CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0)
-        case .down: // 3: rotated 180°
+        case .down:  // 3: rotated 180°
             CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)
-        case .downMirrored: // 4: mirrored top to bottom
+        case .downMirrored:  // 4: mirrored top to bottom
             CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h)
-        case .leftMirrored: // 5: transpose, top-left corner stays put
+        case .leftMirrored:  // 5: transpose, top-left corner stays put
             CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: h, ty: w)
-        case .right: // 6: needs a 90° clockwise turn
+        case .right:  // 6: needs a 90° clockwise turn
             CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
-        case .rightMirrored: // 7: transverse, top-left swaps with bottom-right
+        case .rightMirrored:  // 7: transverse, top-left swaps with bottom-right
             CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
-        case .left: // 8: needs a 90° counter-clockwise turn
+        case .left:  // 8: needs a 90° counter-clockwise turn
             CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0)
         }
     }

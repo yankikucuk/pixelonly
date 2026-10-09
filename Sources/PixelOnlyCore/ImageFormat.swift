@@ -29,13 +29,16 @@ public enum ImageFormat: String, CaseIterable, Sendable {
         }
     }
 
+    /// How many leading bytes `detect(header:)` needs at most.
+    public static let headerLength = 64
+
     /// Detects the format of the file at `url` by reading its first bytes.
     ///
     /// Returns `nil` when the file is readable but is not JPEG, PNG or HEIC.
     public static func detect(at url: URL) throws -> ImageFormat? {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let header = try handle.read(upToCount: 64) ?? Data()
+        let header = try handle.read(upToCount: headerLength) ?? Data()
         return detect(header: header)
     }
 

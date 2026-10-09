@@ -41,6 +41,7 @@ public final class FolderWatcher: @unchecked Sendable {
         case itemsMayHaveDisappeared([URL])
     }
 
+    /// The folder being watched, as passed to `init`.
     public let folder: URL
     private let watchedPath: String
     private let excludedPaths: [String]
@@ -65,22 +66,18 @@ public final class FolderWatcher: @unchecked Sendable {
     ///   - onChange: Called on a background queue for every change.
     public init(folder: URL, excluding: [URL] = [], onChange: @escaping @Sendable (Change) -> Void) {
         self.folder = folder
-        watchedPath = Self.canonicalPath(of: folder)
-        excludedPaths = excluding.map(Self.canonicalPath(of:))
+        watchedPath = folder.canonicalFileURL.path
+        excludedPaths = excluding.map(\.canonicalFileURL.path)
         self.onChange = onChange
-    }
-
-    /// Whether `url` is `ancestor` itself or lies somewhere below it. Use it
-    /// with the paths of `Change.itemsMayHaveDisappeared`.
-    public static func url(_ url: URL, isAtOrBelow ancestor: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        let ancestorPath = ancestor.standardizedFileURL.path
-        return path == ancestorPath || path.hasPrefix(ancestorPath.hasSuffix("/") ? ancestorPath : ancestorPath + "/")
     }
 
     /// Starts watching. Only changes made from now on are reported; images
     /// already in the folder are left alone.
+    ///
+    /// Must not be called from inside `onChange`, which runs on the watcher's
+    /// own queue; hop to another queue or actor first.
     public func start() {
+        dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             guard stream == nil else { return }
             clock_gettime(CLOCK_REALTIME, &startTime)
@@ -91,12 +88,15 @@ public final class FolderWatcher: @unchecked Sendable {
                 info: Unmanaged.passRetained(self).toOpaque(),
                 retain: nil, release: nil, copyDescription: nil
             )
-            let flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents
+            let flags =
+                kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer
-            guard let newStream = FSEventStreamCreate(
-                kCFAllocatorDefault, Self.eventCallback, &context, [watchedPath] as CFArray,
-                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, FSEventStreamCreateFlags(flags)
-            ) else {
+            guard
+                let newStream = FSEventStreamCreate(
+                    kCFAllocatorDefault, Self.eventCallback, &context, [watchedPath] as CFArray,
+                    FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, FSEventStreamCreateFlags(flags)
+                )
+            else {
                 Unmanaged.passUnretained(self).release()
                 return
             }
@@ -108,8 +108,10 @@ public final class FolderWatcher: @unchecked Sendable {
         }
     }
 
-    /// Stops watching. Files still settling are dropped.
+    /// Stops watching. Files still settling are dropped. Same calling rule
+    /// as `start()`.
     public func stop() {
+        dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             guard let stream else { return }
             FSEventStreamStop(stream)
@@ -146,13 +148,18 @@ public final class FolderWatcher: @unchecked Sendable {
             kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
         )
         var disappeared: [URL] = []
-        for (path, flag) in zip(paths, flags) {
-            guard shouldConsider(path) else { continue }
+        for (reportedPath, flag) in zip(paths, flags) {
+            let path =
+                reportedPath.count > 1 && reportedPath.hasSuffix("/") ? String(reportedPath.dropLast()) : reportedPath
+            let isWatchedFolder = path == watchedPath
+            guard isWatchedFolder || shouldConsider(path) else { continue }
             if flag & lostEvents != 0 {
                 // FSEvents could not keep up and lists only the folder to
                 // rescan. The change-time check still filters old files.
                 enqueueFiles(inside: path, vouchedNewByFolder: false)
                 disappeared.append(URL(fileURLWithPath: path))
+            } else if isWatchedFolder {
+                continue  // Changes to the folder itself carry nothing to report.
             } else if flag & removals != 0, Self.status(atPath: path) == nil {
                 // Deleted, or the old name of something renamed or moved away
                 // (moving to the Trash is a rename too).
@@ -176,8 +183,9 @@ public final class FolderWatcher: @unchecked Sendable {
     /// after watching began has its images reported; see the type comment.
     private func handleFolderEvent(at path: String) {
         guard let status = Self.status(atPath: path), Self.isDirectory(status),
-              Self.isAfter(status.st_ctimespec, startTime),
-              !knownFolders.contains(FileIdentity(status)) else { return }
+            Self.isAfter(status.st_ctimespec, startTime),
+            !knownFolders.contains(FileIdentity(status))
+        else { return }
         enqueueFiles(inside: path, vouchedNewByFolder: true)
     }
 
@@ -213,7 +221,10 @@ public final class FolderWatcher: @unchecked Sendable {
     }
 
     private func shouldConsider(_ path: String) -> Bool {
-        let relativeComponents = path.dropFirst(watchedPath.count).split(separator: "/")
+        // FSEvents can report the watched folder itself, or its old path
+        // after it was renamed; only paths inside it are of interest.
+        guard path.hasPrefix(watchedPath + "/") else { return false }
+        let relativeComponents = path.dropFirst(watchedPath.count + 1).split(separator: "/")
         if relativeComponents.contains(where: { $0.hasPrefix(".") }) {
             return false
         }
@@ -236,14 +247,16 @@ public final class FolderWatcher: @unchecked Sendable {
         var settled: [URL] = []
         for (path, file) in settlingFiles {
             guard let status = Self.status(atPath: path), Self.isRegularFile(status),
-                  file.vouchedNewByFolder || Self.isAfter(status.st_ctimespec, startTime) else {
-                settlingFiles[path] = nil // Deleted, moved away, or there before watching began.
+                file.vouchedNewByFolder || Self.isAfter(status.st_ctimespec, startTime)
+            else {
+                settlingFiles[path] = nil  // Deleted, moved away, or there before watching began.
                 continue
             }
             let currentSize = Int(status.st_size)
             guard currentSize > 0, file.lastSeenSize == currentSize else {
-                settlingFiles[path] = SettlingFile(lastSeenSize: currentSize,
-                                                   vouchedNewByFolder: file.vouchedNewByFolder)
+                settlingFiles[path] = SettlingFile(
+                    lastSeenSize: currentSize,
+                    vouchedNewByFolder: file.vouchedNewByFolder)
                 continue
             }
             settlingFiles[path] = nil
@@ -308,16 +321,5 @@ public final class FolderWatcher: @unchecked Sendable {
 
     private static func isAfter(_ time: timespec, _ reference: timespec) -> Bool {
         (time.tv_sec, time.tv_nsec) > (reference.tv_sec, reference.tv_nsec)
-    }
-
-    /// The real path, as FSEvents reports it (`/var` becomes `/private/var`).
-    /// `URL.resolvingSymlinksInPath()` is not used because it strips
-    /// `/private` again.
-    static func canonicalPath(of url: URL) -> String {
-        guard let resolved = realpath(url.path, nil) else {
-            return url.standardizedFileURL.path
-        }
-        defer { free(resolved) }
-        return String(cString: resolved)
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
+
 @testable import PixelOnlyCore
 
 /// Runs against the real file system, so each test waits a few seconds for
@@ -27,7 +28,7 @@ struct FolderWatcherTests {
 
         /// Whether `url` is covered by a reported disappearance.
         func reportsGone(_ url: URL) -> Bool {
-            gone.contains { FolderWatcher.url(url, isAtOrBelow: $0) }
+            gone.contains { url.isAtOrBelow($0) }
         }
     }
 
@@ -55,7 +56,7 @@ struct FolderWatcherTests {
         try Data("not an image".utf8).write(to: folder.appendingPathComponent("notes.txt"))
 
         try await waitUntil { reports.all.count >= 2 }
-        try await Task.sleep(for: .seconds(1)) // Give stray reports time to show up.
+        try await Task.sleep(for: .seconds(1))  // Give stray reports time to show up.
         #expect(reports.all.sorted() == ["deep.jpg", "new.jpg"])
     }
 
@@ -97,8 +98,9 @@ struct FolderWatcherTests {
         // A photo from years ago, as when dragging within Finder on one disk.
         let original = elsewhere.appendingPathComponent("2019.heic")
         try Fixtures.encode(Fixtures.quadrantImage(), as: .heic).write(to: original)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_560_000_000)],
-                                              ofItemAtPath: original.path)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_560_000_000)],
+            ofItemAtPath: original.path)
         let reports = Reports()
         let watcher = FolderWatcher(folder: folder) { reports.record($0) }
         watcher.start()
@@ -119,7 +121,8 @@ struct FolderWatcherTests {
             try? FileManager.default.removeItem(at: elsewhere)
         }
         let album = elsewhere.appendingPathComponent("album", isDirectory: true)
-        try FileManager.default.createDirectory(at: album.appendingPathComponent("day 2"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: album.appendingPathComponent("day 2"), withIntermediateDirectories: true)
         let jpeg = Fixtures.encode(Fixtures.quadrantImage(), as: .jpeg)
         try jpeg.write(to: album.appendingPathComponent("one.jpg"))
         try jpeg.write(to: album.appendingPathComponent("day 2/two.jpg"))
@@ -176,13 +179,13 @@ struct FolderWatcherTests {
         switch how {
         case "deleted":
             try FileManager.default.removeItem(at: image)
-        case "moved away": // Finder's Move to Trash is the same kind of move.
+        case "moved away":  // Finder's Move to Trash is the same kind of move.
             try FileManager.default.moveItem(at: image, to: elsewhere.appendingPathComponent("photo.jpg"))
         default:
             try FileManager.default.moveItem(at: album, to: elsewhere.appendingPathComponent("album"))
         }
 
-        let canonicalImage = URL(fileURLWithPath: FolderWatcher.canonicalPath(of: folder))
+        let canonicalImage = folder.canonicalFileURL
             .appendingPathComponent("album/photo.jpg")
         try await waitUntil { reports.reportsGone(canonicalImage) }
     }
@@ -206,7 +209,7 @@ struct FolderWatcherTests {
 
         try await waitUntil { !reports.gone.isEmpty }
         try await Task.sleep(for: .seconds(1))
-        let canonicalKept = URL(fileURLWithPath: FolderWatcher.canonicalPath(of: kept))
+        let canonicalKept = kept.canonicalFileURL
         #expect(!reports.reportsGone(canonicalKept))
     }
 
@@ -224,12 +227,14 @@ struct FolderWatcherTests {
         #expect(reports.all.isEmpty)
     }
 
-    @Test(arguments: [
-        ("/a/b/photo.jpg", "/a/b/photo.jpg", true), ("/a/b/photo.jpg", "/a/b", true), ("/a/b/photo.jpg", "/a", true),
-        ("/a/bc/photo.jpg", "/a/b", false), ("/a/b", "/a/b/photo.jpg", false),
-    ] as [(String, String, Bool)])
+    @Test(
+        arguments: [
+            ("/a/b/photo.jpg", "/a/b/photo.jpg", true), ("/a/b/photo.jpg", "/a/b", true),
+            ("/a/b/photo.jpg", "/a", true),
+            ("/a/bc/photo.jpg", "/a/b", false), ("/a/b", "/a/b/photo.jpg", false),
+        ] as [(String, String, Bool)])
     func matchesPathsAtOrBelowAnAncestor(path: String, ancestor: String, expected: Bool) {
-        #expect(FolderWatcher.url(URL(fileURLWithPath: path), isAtOrBelow: URL(fileURLWithPath: ancestor)) == expected)
+        #expect(URL(fileURLWithPath: path).isAtOrBelow(URL(fileURLWithPath: ancestor)) == expected)
     }
 
     private func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async throws {
