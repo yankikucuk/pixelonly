@@ -35,6 +35,16 @@ struct SequentialNamerTests {
         #expect(namer.reserveNextURL(for: .jpeg).lastPathComponent == "IMG_10000.jpg")
     }
 
+    @Test func ignoresAbsurdlyLargeNumbersInsteadOfOverflowing() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: folder.appendingPathComponent("IMG_9223372036854775807.jpg"))
+        try Data().write(to: folder.appendingPathComponent("IMG_0005.jpg"))
+        var namer = try SequentialNamer(outputDirectory: folder)
+
+        #expect(namer.reserveNextURL(for: .jpeg).lastPathComponent == "IMG_0006.jpg")
+    }
+
     @Test func skipsNamesThatAppearAfterTheScan() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -48,6 +58,7 @@ struct SequentialNamerTests {
         arguments: [
             ("IMG_0007.jpg", 7), ("IMG_0100", 100), ("IMG_.jpg", nil), ("img_0001.jpg", nil),
             ("IMG_00a1.jpg", nil), ("IMG_٣.jpg", nil), ("DSC_0001.jpg", nil),
+            ("IMG_999999999.jpg", 999_999_999), ("IMG_9223372036854775807.jpg", nil),
         ] as [(String, Int?)])
     func parsesSequenceNumbers(fileName: String, expected: Int?) {
         #expect(SequentialNamer.sequenceNumber(inFileName: fileName) == expected)

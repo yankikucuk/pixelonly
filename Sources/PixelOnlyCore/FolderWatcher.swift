@@ -124,6 +124,12 @@ public final class FolderWatcher: @unchecked Sendable {
         }
     }
 
+    /// How many files are waiting for their size to settle. For tests.
+    var settlingFileCount: Int {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        return queue.sync { settlingFiles.count }
+    }
+
     // MARK: - Events
 
     private static let eventCallback: FSEventStreamCallback = { _, info, eventCount, paths, flags, _ in
@@ -253,13 +259,17 @@ public final class FolderWatcher: @unchecked Sendable {
                 continue
             }
             let currentSize = Int(status.st_size)
-            guard currentSize > 0, file.lastSeenSize == currentSize else {
+            guard file.lastSeenSize == currentSize else {
                 settlingFiles[path] = SettlingFile(
                     lastSeenSize: currentSize,
                     vouchedNewByFolder: file.vouchedNewByFolder)
                 continue
             }
+            // Settled. An empty file (a placeholder or a cancelled download)
+            // is dropped rather than polled forever; writing to it later
+            // produces a new event and it is considered again.
             settlingFiles[path] = nil
+            guard currentSize > 0 else { continue }
             let url = URL(fileURLWithPath: path)
             if (try? ImageFormat.detect(at: url)) != nil {
                 settled.append(url)

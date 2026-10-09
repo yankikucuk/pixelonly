@@ -83,6 +83,25 @@ final class ScrubQueueTests {
         #expect(!queue.canStart, "nothing left to clean")
     }
 
+    @Test func listCannotBeEditedOrRestartedWhileRunning() async throws {
+        let queue = makeQueue()
+        queue.outputDirectory = output
+        await queue.add([try writeImage("a.jpg"), try writeImage("b.jpg")])
+
+        let run = Task { await queue.run() }
+        await Task.yield()  // The run starts and hands the work off the main actor.
+        #expect(queue.isRunning)
+        #expect(!queue.canStart)
+
+        queue.clear()
+        queue.remove(Set(queue.items.map(\.id)))
+        #expect(queue.items.count == 2, "edits are ignored during a run")
+
+        await run.value
+        #expect(!queue.isRunning)
+        #expect(queue.items.allSatisfy { $0.status.isSaved })
+    }
+
     @Test func cannotStartWithoutAnOutputFolder() async throws {
         let queue = makeQueue()
         await queue.add([try writeImage("a.jpg")])

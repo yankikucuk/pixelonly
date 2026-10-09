@@ -11,6 +11,9 @@ public struct SequentialNamer: Sendable {
     public static let prefix = "IMG_"
     /// Numbers are zero-padded to at least this many digits.
     public static let minimumDigits = 4
+    /// Longer numbers in existing names are ignored, so a stray name such as
+    /// `IMG_99999999999999999999` cannot push the counter towards overflow.
+    public static let maximumDigits = 9
 
     /// The folder names are handed out for.
     public let outputDirectory: URL
@@ -30,7 +33,9 @@ public struct SequentialNamer: Sendable {
         let stem = (fileName as NSString).deletingPathExtension
         guard stem.hasPrefix(prefix) else { return nil }
         let digits = stem.dropFirst(prefix.count)
-        guard !digits.isEmpty, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber) else {
+        guard !digits.isEmpty, digits.count <= maximumDigits, digits.allSatisfy(\.isASCII),
+            digits.allSatisfy(\.isNumber)
+        else {
             return nil
         }
         return Int(digits)

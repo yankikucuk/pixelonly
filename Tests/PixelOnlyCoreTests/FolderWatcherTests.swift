@@ -213,6 +213,27 @@ struct FolderWatcherTests {
         #expect(!reports.reportsGone(canonicalKept))
     }
 
+    @Test func emptyFileStopsBeingCheckedUntilItIsWritten() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reports = Reports()
+        let watcher = FolderWatcher(folder: folder) { reports.record($0) }
+        watcher.start()
+        defer { watcher.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // An empty placeholder, as left by a cancelled download.
+        let placeholder = folder.appendingPathComponent("download.jpg")
+        try Data().write(to: placeholder)
+        try await waitUntil { watcher.settlingFileCount == 1 }
+        try await waitUntil(timeout: .seconds(5)) { watcher.settlingFileCount == 0 }
+        #expect(reports.all.isEmpty)
+
+        // Writing the real bytes later is still noticed.
+        try Fixtures.encode(Fixtures.quadrantImage(), as: .jpeg).write(to: placeholder)
+        try await waitUntil { reports.all == ["download.jpg"] }
+    }
+
     @Test func stopsReportingAfterStop() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

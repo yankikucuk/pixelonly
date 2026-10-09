@@ -26,7 +26,9 @@ change time, and a file that was already there does not. Renaming or editing
 an image changes it too, so that image is offered again; this is accepted.
 
 **Settled file.** A file is reported only after its size is the same at two
-checks one second apart, so half-copied or half-downloaded files wait.
+checks one second apart, so half-copied or half-downloaded files wait. A file
+that settles empty (a placeholder or a cancelled download) is dropped instead
+of being polled forever; writing to it later raises a new event.
 
 **Folder moved in.** Its files keep their old change times, so the folder
 vouches for them: if the folder itself is new (change time after start) and
@@ -52,6 +54,14 @@ warns when the watched folder is the output folder or inside it.
 **Paths.** All paths are compared in canonical form (`URL.canonicalFileURL`,
 real path via `realpath`), because FSEvents reports `/private/var/…` while
 Foundation's `standardizedFileURL` drops `/private` only for paths that exist.
+
+## Known limits
+
+- FSEvents does not see changes made by other computers on network volumes,
+  so a watched folder on a server only reacts to changes made from this Mac.
+- When watching starts, every folder below the watched one is listed once to
+  remember it. Watching a very large tree (a whole home folder) makes that
+  first pass slow; a dedicated inbox folder is the intended use.
 
 ## Consequences
 
