@@ -106,6 +106,7 @@ Sources/PixelOnlyCore/        All image handling, no UI
 Sources/PixelOnly/            SwiftUI app (window, queue, panels)
 Tests/PixelOnlyCoreTests/     Swift Testing suite with metadata-heavy fixtures
 Resources/Info.plist          App bundle metadata
+Resources/AppIcon.icon/       App icon, layered (open in Icon Composer)
 scripts/build-app.sh          Builds build/PixelOnly.app
 docs/decisions/               Architecture decision records
 ```
@@ -122,6 +123,10 @@ open build/PixelOnly.app
 ```
 
 The app is signed ad hoc, which is enough to run it on the Mac that built it.
+
+The icon is an Icon Composer document: SVG layers in `Assets/` (a photo card,
+a pixel landscape and a sun) plus `icon.json` for colours and glass. Edit it
+in Xcode's Icon Composer; `build-app.sh` compiles it with `actool`.
 
 To check a result independently, `exiftool -a -G1 IMG_0001.jpg` should list
 only file structure, image size and the colour profile.

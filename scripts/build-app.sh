@@ -19,6 +19,16 @@ rm -rf "$app_bundle"
 mkdir -p "$app_bundle/Contents/MacOS" "$app_bundle/Contents/Resources"
 cp "$binary_dir/PixelOnly" "$app_bundle/Contents/MacOS/PixelOnly"
 cp "$project_root/Resources/Info.plist" "$app_bundle/Contents/Info.plist"
+
+# Compile the layered Icon Composer icon into Assets.car (Liquid Glass icon)
+# plus AppIcon.icns as a fallback for older readers.
+xcrun actool "$project_root/Resources/AppIcon.icon" \
+    --compile "$app_bundle/Contents/Resources" \
+    --app-icon AppIcon \
+    --platform macosx \
+    --minimum-deployment-target 27.0 \
+    --output-partial-info-plist "$project_root/build/AppIcon-partial.plist" \
+    >/dev/null
 codesign --force --sign - --timestamp=none "$app_bundle"
 
 echo "Built $app_bundle"

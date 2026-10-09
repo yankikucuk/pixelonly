@@ -8,6 +8,10 @@
 	<string>PixelOnly</string>
 	<key>CFBundleExecutable</key>
 	<string>PixelOnly</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.yankikucuk.pixelonly</string>
 	<key>CFBundleInfoDictionaryVersion</key>
