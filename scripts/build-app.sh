@@ -20,8 +20,9 @@ mkdir -p "$app_bundle/Contents/MacOS" "$app_bundle/Contents/Resources"
 cp "$binary_dir/PixelOnly" "$app_bundle/Contents/MacOS/PixelOnly"
 cp "$project_root/Resources/Info.plist" "$app_bundle/Contents/Info.plist"
 
-# Compile the layered Icon Composer icon into Assets.car (Liquid Glass icon)
-# plus AppIcon.icns as a fallback for older readers.
+# Compile the layered Icon Composer icon into Assets.car (Liquid Glass icon).
+# actool also writes AppIcon.icns for macOS releases before 26; the app needs
+# macOS 27, which reads the icon from Assets.car, so the .icns is dropped.
 xcrun actool "$project_root/Resources/AppIcon.icon" \
     --compile "$app_bundle/Contents/Resources" \
     --app-icon AppIcon \
@@ -29,6 +30,7 @@ xcrun actool "$project_root/Resources/AppIcon.icon" \
     --minimum-deployment-target 27.0 \
     --output-partial-info-plist "$project_root/build/AppIcon-partial.plist" \
     >/dev/null
+rm -f "$app_bundle/Contents/Resources/AppIcon.icns"
 codesign --force --sign - --timestamp=none "$app_bundle"
 
 echo "Built $app_bundle"
