@@ -124,8 +124,8 @@ open build/PixelOnly.app
 
 The app is signed ad hoc, which is enough to run it on the Mac that built it.
 
-The icon is an Icon Composer document: SVG layers in `Assets/` (a photo card,
-a pixel landscape and a sun) plus `icon.json` for colours and glass. Edit it
+The icon is an Icon Composer document: SVG layers in `Assets/` (a mountain of
+eight pixels and a one-pixel sun) plus `icon.json` for colours and glass. Edit it
 in Xcode's Icon Composer; `build-app.sh` compiles it with `actool`.
 
 To check a result independently, `exiftool -a -G1 IMG_0001.jpg` should list
